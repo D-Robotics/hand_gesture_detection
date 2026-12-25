@@ -28,6 +28,15 @@ def generate_launch_description():
     max_slide_window_size_cmd = DeclareLaunchArgument(
         "max_slide_window_size", default_value="30",
         description="max_slide_window_size")
+    gender_max_slide_window_size_cmd = DeclareLaunchArgument(
+        "gender_max_slide_window_size", default_value="31",
+        description="gender_max_slide_window_size")
+    age_filter_window_arg = DeclareLaunchArgument(
+        "age_filter_window", default_value="15",
+        description="sliding window size for age attribute smoothing")
+    gender_filter_window_arg = DeclareLaunchArgument(
+        "gender_filter_window", default_value="15",
+        description="sliding window size for gender attribute smoothing")
     time_interval_sec_arg = DeclareLaunchArgument(
         'time_interval_sec',
         default_value='0.25',
@@ -45,6 +54,23 @@ def generate_launch_description():
         default_value='4',
         description='dynamic gesture task num')
 
+    # fb 回灌图源参数 (CAM_TYPE=fb 时生效), 透传给 mono2d_body_detection
+    publish_image_source_arg = DeclareLaunchArgument(
+        'publish_image_source', default_value='./config/test1.nv12',
+        description='fb image source file')
+    publish_image_format_arg = DeclareLaunchArgument(
+        'publish_image_format', default_value='nv12',
+        description='fb image format')
+    publish_output_image_w_arg = DeclareLaunchArgument(
+        'publish_output_image_w', default_value='0',
+        description='fb output image width')
+    publish_output_image_h_arg = DeclareLaunchArgument(
+        'publish_output_image_h', default_value='0',
+        description='fb output image height')
+    usb_video_device_arg = DeclareLaunchArgument(
+        'usb_video_device', default_value='/dev/video8',
+        description='usb camera device')
+
     hand_lmk_det_node = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(
@@ -52,7 +78,16 @@ def generate_launch_description():
                 'launch/hand_lmk_detection.launch.py')),
         launch_arguments={
             'smart_topic': '/tros_perc_render',
-            'hand_lmk_pub_topic': '/hobot_hand_lmk_detection'
+            'hand_lmk_pub_topic': '/hobot_hand_lmk_detection',
+            'publish_image_source': LaunchConfiguration(
+                'publish_image_source'),
+            'publish_image_format': LaunchConfiguration(
+                'publish_image_format'),
+            'publish_output_image_w': LaunchConfiguration(
+                'publish_output_image_w'),
+            'publish_output_image_h': LaunchConfiguration(
+                'publish_output_image_h'),
+            'usb_video_device': LaunchConfiguration('usb_video_device')
         }.items()
     )
 
@@ -87,36 +122,38 @@ def generate_launch_description():
         ],
         arguments=['--ros-args', '--log-level', 'warn']
     )
-    
-    face_landmarks_det_node = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(
-                get_package_share_directory("face_landmarks_detection"),
-                "launch/face_landmarks_det_node.launch.py",
-            )
-        ),
-        launch_arguments={
-            "ai_msg_sub_topic_name": "/hobot_mono2d_body_detection",
-            "ai_msg_pub_topic_name": "/hobot_face_landmarks_detection",
-            "is_shared_mem_sub": "1",
-            "log_level": LaunchConfiguration("log_level"),
-        }.items(),
+
+    # 人脸106关键点检测 (output_mask: face target 附加凸包 mask 点集供 web 马赛克)
+    face_landmarks_det_node = Node(
+        package='face_landmarks_detection',
+        executable='face_landmarks_detection',
+        output='screen',
+        parameters=[
+            {"ai_msg_sub_topic_name": "/hobot_mono2d_body_detection"},
+            {"ai_msg_pub_topic_name": "/hobot_face_landmarks_detection"},
+            {"is_shared_mem_sub": 1},
+            {"output_mask": True},
+        ],
+        arguments=['--ros-args', '--log-level',
+                   LaunchConfiguration('log_level')]
     )
 
-    face_age_det_node = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(
-                get_package_share_directory("face_age_detection"),
-                "launch/face_age_det_node.launch.py",
-            )
-        ),
-        launch_arguments={
-            "ai_msg_sub_topic_name": "/hobot_mono2d_body_detection",
-            "ai_msg_pub_topic_name": "/hobot_face_age_detection",
-            "is_shared_mem_sub": "1",
-            "max_slide_window_size": LaunchConfiguration("max_slide_window_size"),
-            "log_level": LaunchConfiguration("log_level"),
-        }.items(),
+    # 人脸性别年龄检测, 订阅人脸关键点结果并附加 gender/age 属性
+    face_gender_age_det_node = Node(
+        package='face_gender_age_detection',
+        executable='face_gender_age_detection',
+        output='screen',
+        parameters=[
+            {"ai_msg_pub_topic_name": "/hobot_face_gender_age_detection"},
+            {"ai_msg_sub_topic_name": "/hobot_face_landmarks_detection"},
+            {"is_shared_mem_sub": 1},
+            {"max_slide_window_size": LaunchConfiguration(
+                "max_slide_window_size")},
+            {"gender_max_slide_window_size": LaunchConfiguration(
+                "gender_max_slide_window_size")},
+        ],
+        arguments=['--ros-args', '--log-level',
+                   LaunchConfiguration('log_level')]
     )
 
     perc_fusion_node = IncludeLaunchDescription(
@@ -125,7 +162,7 @@ def generate_launch_description():
                             'launch/perc_fusion.launch.py')),
         launch_arguments={
             'topic_name_base': '/hobot_hand_static_gesture_detection',
-            'topic_names_fusion': '[/hobot_face_age_detection, /hobot_face_landmarks_detection, /hobot_hand_dynamic_gesture_detection]',
+            'topic_names_fusion': '[/hobot_face_gender_age_detection, /hobot_face_landmarks_detection, /hobot_hand_dynamic_gesture_detection]',
             'pub_fusion_topic_name': LaunchConfiguration("pub_fusion_topic_name"),
             "log_level": LaunchConfiguration("log_level"),
         }.items(),
@@ -134,9 +171,13 @@ def generate_launch_description():
     tros_lowpass_filter_node = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(get_package_share_directory('tros_lowpass_filter'),
-                         'launch/low_pass.launch.py'))
+                         'launch/low_pass.launch.py')),
+        launch_arguments={
+            'age_filter_window': LaunchConfiguration('age_filter_window'),
+            'gender_filter_window': LaunchConfiguration('gender_filter_window')
+        }.items()
     )
-    
+
     group_action_face_lmk = GroupAction([
         face_landmarks_det_node,
         hand_static_gesture_det_node,
@@ -145,18 +186,26 @@ def generate_launch_description():
     group_action_batch = GroupAction([
         hand_lmk_det_node,
         hand_dynamic_gesture_det_node,
-        face_age_det_node,
+        face_gender_age_det_node,
         perc_fusion_node,
         tros_lowpass_filter_node
         ])
 
     ld = LaunchDescription()
     ld.add_action(max_slide_window_size_cmd)
+    ld.add_action(gender_max_slide_window_size_cmd)
+    ld.add_action(age_filter_window_arg)
+    ld.add_action(gender_filter_window_arg)
     ld.add_action(time_interval_sec_arg)
     ld.add_action(log_level_arg)
     ld.add_action(pub_fusion_topic_name_arg)
     ld.add_action(static_gesture_task_num_arg)
     ld.add_action(dynamic_gesture_task_num_arg)
+    ld.add_action(publish_image_source_arg)
+    ld.add_action(publish_image_format_arg)
+    ld.add_action(publish_output_image_w_arg)
+    ld.add_action(publish_output_image_h_arg)
+    ld.add_action(usb_video_device_arg)
     ld.add_action(group_action_face_lmk)
     ld.add_action(group_action_batch)
     return ld

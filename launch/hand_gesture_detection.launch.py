@@ -47,7 +47,7 @@ def generate_launch_description():
                 get_package_share_directory('hand_lmk_detection'),
                 'launch/hand_lmk_detection.launch.py')),
         launch_arguments={
-            'smart_topic': '/hobot_hand_gesture_detection',
+            'smart_topic': LaunchConfiguration('smart_topic'),
             'hand_lmk_pub_topic': '/hobot_hand_lmk_detection',
             'log_level': LaunchConfiguration('log_level')
         }.items()
